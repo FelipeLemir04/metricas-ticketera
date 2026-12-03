@@ -18,6 +18,14 @@ use Illuminate\Support\Facades\DB;
  */
 class TicketeraService
 {
+    /**
+     * Nombre de quien cerró el ticket (`t.cerrado_por`, con `users` unido como `u`).
+     *
+     * La ticketera elimina usuarios pero sus tickets conservan el id: cada uno se muestra por
+     * separado para no sumar a varias personas bajo un mismo nombre.
+     */
+    private const NOMBRE_TECNICO = 'IFNULL(u.name_and_surname, CONCAT("Usuario eliminado #", t.cerrado_por))';
+
     private function conexion(): ConnectionInterface
     {
         return DB::connection('ticketera');
@@ -159,7 +167,7 @@ class TicketeraService
             ->leftJoin('users as u', 't.cerrado_por', '=', 'u.id')
             ->where('e.nombre', 'Cerrado')
             ->whereNotNull('t.cerrado_por')
-            ->select(DB::raw('IFNULL(u.name_and_surname, "Usuario Desconocido") as tecnico'), DB::raw('COUNT(t.id) as cantidad'))
+            ->select(DB::raw(self::NOMBRE_TECNICO.' as tecnico'), DB::raw('COUNT(t.id) as cantidad'))
             ->groupBy('tecnico')
             ->orderByDesc('cantidad')
             ->get();
@@ -186,7 +194,7 @@ class TicketeraService
                 'p.nombre as Prioridad',
                 DB::raw('IFNULL(tp.nombre, "Sin clasificar") as Tipo_Problema'),
                 DB::raw('IFNULL(d.nombre, "Sin departamento") as Departamento'),
-                DB::raw('IFNULL(u.name_and_surname, "Sin asignar") as Tecnico'),
+                DB::raw('IF(t.cerrado_por IS NULL, "Sin asignar", '.self::NOMBRE_TECNICO.') as Tecnico'),
                 DB::raw('DATE(t.created_at) as fecha_filtro'),
                 DB::raw('YEAR(t.created_at) as anio'),
                 DB::raw('DATE_FORMAT(t.created_at, "%d/%m/%Y") as Fecha_Creacion'),
@@ -200,7 +208,7 @@ class TicketeraService
         $listaTecnicos = $this->ticketsDelEquipo($equipoId)
             ->leftJoin('users as u', 't.cerrado_por', '=', 'u.id')
             ->whereNotNull('t.cerrado_por')
-            ->select('u.name_and_surname as tecnico')
+            ->select(DB::raw(self::NOMBRE_TECNICO.' as tecnico'))
             ->distinct()
             ->orderBy('tecnico', 'asc')
             ->pluck('tecnico');

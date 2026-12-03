@@ -358,7 +358,8 @@ function SeccionResumenHospital({ resumen, tema, periodo, anioSeleccionado }) {
                                         </button>
                                     </th>
                                 ))}
-                                <th className="px-5 py-3"><span className="sr-only">Acciones</span></th>
+                                {/* relative: sin él, el texto oculto se posiciona respecto a la página y la agranda */}
+                                <th className="relative px-5 py-3"><span className="sr-only">Acciones</span></th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -396,7 +397,12 @@ function SeccionResumenHospital({ resumen, tema, periodo, anioSeleccionado }) {
 
 export default function DashboardTics({ kpis, cerradosPorTecnico, ticketsTabla, listaTecnicos, listaAnios, listaEstados, anioSeleccionado, equipos, equipoSeleccionado, pedidosPorDepartamento, resumenHospital }) {
     const { auth } = usePage().props;
-    const [vista, setVista] = useState('dashboard');
+    // La sección viaja en la URL (?vista=) para conservarla al cambiar de equipo, que recarga la página
+    const [vista, setVista] = useState(() => {
+        const vistaEnUrl = new URLSearchParams(window.location.search).get('vista');
+        const vistasDisponibles = resumenHospital ? ['dashboard', 'tabla', 'hospital'] : ['dashboard', 'tabla'];
+        return vistasDisponibles.includes(vistaEnUrl) ? vistaEnUrl : 'dashboard';
+    });
 
     const [darkMode, setDarkMode] = useState(() => {
         return localStorage.getItem('theme') === 'dark';
@@ -437,12 +443,12 @@ export default function DashboardTics({ kpis, cerradosPorTecnico, ticketsTabla, 
 
     const handleCambioAnioGraficos = (e) => {
         const anio = e.target.value;
-        router.get('/', { anio: anio, equipo: equipoSeleccionado.id }, { preserveState: true, preserveScroll: true });
+        router.get('/', { anio: anio, equipo: equipoSeleccionado.id, vista }, { preserveState: true, preserveScroll: true });
     };
 
-    // Al cambiar de equipo se reinician filtros y paginación (preserveState: false)
+    // Al cambiar de equipo se reinician filtros y paginación (preserveState: false), pero se mantiene la sección
     const handleCambioEquipo = (e) => {
-        router.get('/', { equipo: e.target.value }, { preserveScroll: true });
+        router.get('/', { equipo: e.target.value, vista }, { preserveScroll: true });
     };
 
     const ticketsFiltrados = ticketsTabla.filter(ticket => {
