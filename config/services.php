@@ -35,4 +35,13 @@ return [
         ],
     ],
 
+    /*
+    | Base de la ticketera del hospital (conexión `ticketera` en config/database.php).
+    | `estado_cerrado_id` es el id del estado "Cerrado" en su tabla `estado`.
+    */
+    'ticketera' => [
+        'estado_cerrado_id' => (int) env('TICKETERA_ESTADO_CERRADO_ID', 4),
+        'minutos_cache' => (int) env('TICKETERA_MINUTOS_CACHE', 10),
+    ],
+
 ];

@@ -4,10 +4,13 @@ namespace App\Services;
 
 use App\Models\Equipo;
 use Carbon\Carbon;
+use Closure;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -15,9 +18,14 @@ use Illuminate\Support\Facades\DB;
  *
  * Cada ticket lo atiende un equipo ("ticketera", tabla `ticketera_ticket`) y lo solicita un
  * departamento (`ticket.departamento_id`). El dashboard muestra lo que atiende un equipo.
+ *
+ * Las métricas se guardan en caché unos minutos (`services.ticketera.minutos_cache`) para no
+ * repetir las mismas consultas a la base remota en cada visita; la tabla de tickets no se cachea.
  */
 class TicketeraService
 {
+    public const TICKETS_POR_PAGINA = 15;
+
     /**
      * Nombre de quien cerró el ticket (`t.cerrado_por`, con `users` unido como `u`).
      *
@@ -32,11 +40,44 @@ class TicketeraService
     }
 
     /**
+     * Id del estado "Cerrado" en la tabla `estado` de la ticketera.
+     */
+    private function estadoCerradoId(): int
+    {
+        return (int) config('services.ticketera.estado_cerrado_id');
+    }
+
+    /**
+     * @template T
+     *
+     * @param  Closure(): T  $consulta
+     * @return T
+     */
+    private function enCache(string $clave, Closure $consulta): mixed
+    {
+        return Cache::remember(
+            "ticketera:{$clave}",
+            now()->addMinutes((int) config('services.ticketera.minutos_cache')),
+            $consulta,
+        );
+    }
+
+    /**
+     * Estados de la ticketera, por id.
+     *
+     * @return Collection<int, string>
+     */
+    private function estados(): Collection
+    {
+        return $this->enCache('estados', fn () => $this->conexion()->table('estado')->orderBy('id')->pluck('nombre', 'id'));
+    }
+
+    /**
      * Tickets (alias `t`) atendidos por el equipo, opcionalmente filtrados por año de creación.
      */
-    private function ticketsDelEquipo(int $equipoId, ?string $anioSeleccionado = null): Builder
+    private function ticketsDelEquipo(int $equipoId, ?int $anio = null): Builder
     {
-        return $this->ticketsDeLosEquipos([$equipoId], $anioSeleccionado);
+        return $this->ticketsDeLosEquipos([$equipoId], $anio);
     }
 
     /**
@@ -44,7 +85,7 @@ class TicketeraService
      *
      * @param  list<int>  $equipoIds
      */
-    private function ticketsDeLosEquipos(array $equipoIds, ?string $anioSeleccionado = null): Builder
+    private function ticketsDeLosEquipos(array $equipoIds, ?int $anio = null): Builder
     {
         return $this->conexion()->table('ticket as t')
             ->join('ticketera_ticket as tt', function (JoinClause $join) use ($equipoIds) {
@@ -52,7 +93,7 @@ class TicketeraService
                     ->where('tt.type', 'ticket')
                     ->whereIn('tt.ticketera_id', $equipoIds);
             })
-            ->when($anioSeleccionado, fn (Builder $q) => $q->whereYear('t.created_at', $anioSeleccionado));
+            ->when($anio, fn (Builder $q) => $q->whereYear('t.created_at', $anio));
     }
 
     /**
@@ -63,33 +104,45 @@ class TicketeraService
      * @param  Collection<int, Equipo>  $equipos
      * @return array{porEquipo: list<array{id: int, nombre: string, total: int, por_estado: array<string, int>}>, tendenciaMensual: list<array{mes: string, cantidad: int}>}
      */
-    public function resumenHospital(Collection $equipos, ?string $anioSeleccionado): array
+    public function resumenHospital(Collection $equipos, ?int $anio): array
     {
-        $equipoIds = $equipos->pluck('id')->all();
-        $estados = $this->conexion()->table('estado')->orderBy('id')->pluck('nombre', 'id');
+        $equipoIds = $equipos->pluck('id')->sort()->values()->all();
+        $estados = $this->estados();
 
-        $conteosPorEquipo = $this->ticketsDeLosEquipos($equipoIds, $anioSeleccionado)
-            ->select('tt.ticketera_id', 't.estado_id', DB::raw('COUNT(t.id) as cantidad'))
-            ->groupBy('tt.ticketera_id', 't.estado_id')
-            ->get()
-            ->groupBy('ticketera_id');
+        // Se cachean solo los conteos: los nombres de los equipos se editan en el panel
+        $clave = 'resumen:'.($anio ?? 'todos').':'.implode(',', $equipoIds);
+        ['conteos' => $conteos, 'tendenciaMensual' => $tendenciaMensual] = $this->enCache($clave, fn () => [
+            'conteos' => $this->ticketsDeLosEquipos($equipoIds, $anio)
+                ->select('tt.ticketera_id', 't.estado_id', DB::raw('COUNT(t.id) as cantidad'))
+                ->groupBy('tt.ticketera_id', 't.estado_id')
+                ->get()
+                ->map(fn (object $fila) => [
+                    'equipo_id' => (int) $fila->ticketera_id,
+                    'estado_id' => (int) $fila->estado_id,
+                    'cantidad' => (int) $fila->cantidad,
+                ])
+                ->all(),
+            'tendenciaMensual' => $this->cerradosPorMes($equipoIds, $anio),
+        ]);
+
+        $conteosPorEquipo = collect($conteos)->groupBy('equipo_id');
 
         $porEquipo = $equipos->map(function (Equipo $equipo) use ($conteosPorEquipo, $estados) {
-            $conteos = $conteosPorEquipo->get($equipo->id, collect());
+            $conteosDelEquipo = $conteosPorEquipo->get($equipo->id, collect());
 
             return [
                 'id' => $equipo->id,
                 'nombre' => $equipo->nombre,
-                'total' => (int) $conteos->sum('cantidad'),
+                'total' => (int) $conteosDelEquipo->sum('cantidad'),
                 'por_estado' => $estados->mapWithKeys(fn (string $nombre, int $estadoId) => [
-                    $nombre => (int) ($conteos->firstWhere('estado_id', $estadoId)?->cantidad ?? 0),
+                    $nombre => (int) ($conteosDelEquipo->firstWhere('estado_id', $estadoId)['cantidad'] ?? 0),
                 ])->all(),
             ];
         })->values()->all();
 
         return [
             'porEquipo' => $porEquipo,
-            'tendenciaMensual' => $this->cerradosPorMes($equipoIds, $anioSeleccionado),
+            'tendenciaMensual' => $tendenciaMensual,
         ];
     }
 
@@ -102,13 +155,13 @@ class TicketeraService
      * @param  list<int>  $equipoIds
      * @return list<array{mes: string, cantidad: int}>
      */
-    private function cerradosPorMes(array $equipoIds, ?string $anioSeleccionado): array
+    private function cerradosPorMes(array $equipoIds, ?int $anio): array
     {
         $mesActual = now()->startOfMonth();
 
-        $meses = $anioSeleccionado
+        $meses = $anio
             ? collect(range(1, 12))
-                ->map(fn (int $mes) => Carbon::create((int) $anioSeleccionado, $mes))
+                ->map(fn (int $mes) => Carbon::create($anio, $mes))
                 ->filter(fn (Carbon $mes) => $mes->lte($mesActual))
                 ->values()
             : collect(range(11, 0))->map(fn (int $mesesAtras) => $mesActual->copy()->subMonths($mesesAtras));
@@ -118,8 +171,7 @@ class TicketeraService
         }
 
         $cantidadPorMes = $this->ticketsDeLosEquipos($equipoIds)
-            ->join('estado as e', 't.estado_id', '=', 'e.id')
-            ->where('e.nombre', 'Cerrado')
+            ->where('t.estado_id', $this->estadoCerradoId())
             ->whereBetween('t.updated_at', [$meses->first()->copy()->startOfMonth(), $meses->last()->copy()->endOfMonth()])
             ->select(DB::raw('DATE_FORMAT(t.updated_at, "%Y-%m") as mes'), DB::raw('COUNT(t.id) as cantidad'))
             ->groupBy('mes')
@@ -132,61 +184,124 @@ class TicketeraService
     }
 
     /**
-     * Métricas, gráficos y tabla del dashboard para un equipo.
+     * KPIs y gráficos del dashboard para un equipo en el período.
      *
-     * @return array<string, mixed>
+     * @return array{kpis: array{total: int, por_estado: list<array{estado: string, cantidad: int}>}, cerradosPorTecnico: list<array{tecnico: string, cantidad: int}>, pedidosPorDepartamento: list<array{departamento: string, cantidad: int}>}
      */
-    public function metricasDashboard(int $equipoId, ?string $anioSeleccionado): array
+    public function metricasDashboard(int $equipoId, ?int $anio): array
     {
-        $ticketera = $this->conexion();
+        return $this->enCache("metricas:{$equipoId}:".($anio ?? 'todos'), function () use ($equipoId, $anio) {
+            $cantidadPorEstado = $this->ticketsDelEquipo($equipoId, $anio)
+                ->select('t.estado_id', DB::raw('COUNT(t.id) as cantidad'))
+                ->groupBy('t.estado_id')
+                ->pluck('cantidad', 'estado_id');
 
-        $queryTickets = $this->ticketsDelEquipo($equipoId, $anioSeleccionado);
+            $cerradosPorTecnico = $this->ticketsDelEquipo($equipoId, $anio)
+                ->leftJoin('users as u', 't.cerrado_por', '=', 'u.id')
+                ->where('t.estado_id', $this->estadoCerradoId())
+                ->whereNotNull('t.cerrado_por')
+                ->select(DB::raw(self::NOMBRE_TECNICO.' as tecnico'), DB::raw('COUNT(t.id) as cantidad'))
+                ->groupBy('tecnico')
+                ->orderByDesc('cantidad')
+                ->get();
 
-        // --- KPIs DINÁMICOS CON TODOS LOS ESTADOS ---
-        $totalTickets = (clone $queryTickets)->count();
+            $pedidosPorDepartamento = $this->ticketsDelEquipo($equipoId, $anio)
+                ->leftJoin('departamento as d', 't.departamento_id', '=', 'd.id')
+                ->select(DB::raw('IFNULL(d.nombre, "Sin departamento") as departamento'), DB::raw('COUNT(t.id) as cantidad'))
+                ->groupBy('departamento')
+                ->orderByDesc('cantidad')
+                ->get();
 
-        // Obtenemos todos los estados posibles en la base de datos
-        $todosLosEstados = $ticketera->table('estado')->orderBy('id', 'asc')->get();
-
-        $porEstado = [];
-        foreach ($todosLosEstados as $est) {
-            $porEstado[] = [
-                'estado' => $est->nombre,
-                'cantidad' => (clone $queryTickets)->where('t.estado_id', $est->id)->count(),
+            return [
+                'kpis' => [
+                    // Incluye tickets cuyo estado no figura en la tabla `estado`
+                    'total' => (int) $cantidadPorEstado->sum(),
+                    'por_estado' => $this->estados()->map(fn (string $nombre, int $estadoId) => [
+                        'estado' => $nombre,
+                        'cantidad' => (int) ($cantidadPorEstado[$estadoId] ?? 0),
+                    ])->values()->all(),
+                ],
+                'cerradosPorTecnico' => $cerradosPorTecnico
+                    ->map(fn (object $fila) => ['tecnico' => $fila->tecnico, 'cantidad' => (int) $fila->cantidad])
+                    ->all(),
+                'pedidosPorDepartamento' => $pedidosPorDepartamento
+                    ->map(fn (object $fila) => ['departamento' => $fila->departamento, 'cantidad' => (int) $fila->cantidad])
+                    ->all(),
             ];
-        }
+        });
+    }
 
-        $kpis = [
-            'total' => $totalTickets,
-            'por_estado' => $porEstado,
-        ];
+    /**
+     * Opciones de los filtros (años, técnicos, estados y solicitantes) con todo el historial del equipo.
+     *
+     * @return array{anios: list<int>, tecnicos: list<array{id: int, nombre: string}>, estados: list<array{id: int, nombre: string}>, solicitantes: list<array{id: int, nombre: string}>}
+     */
+    public function opcionesFiltros(int $equipoId): array
+    {
+        return $this->enCache("filtros:{$equipoId}", function () use ($equipoId) {
+            $anios = $this->ticketsDelEquipo($equipoId)
+                ->whereNotNull('t.created_at')
+                ->select(DB::raw('YEAR(t.created_at) as anio'))
+                ->distinct()
+                ->orderByDesc('anio')
+                ->pluck('anio');
 
-        // 1. Carga de Trabajo (Resueltos por Técnico) - Trae TODOS
-        $cerradosPorTecnico = $this->ticketsDelEquipo($equipoId, $anioSeleccionado)
-            ->leftJoin('estado as e', 't.estado_id', '=', 'e.id')
-            ->leftJoin('users as u', 't.cerrado_por', '=', 'u.id')
-            ->where('e.nombre', 'Cerrado')
-            ->whereNotNull('t.cerrado_por')
-            ->select(DB::raw(self::NOMBRE_TECNICO.' as tecnico'), DB::raw('COUNT(t.id) as cantidad'))
-            ->groupBy('tecnico')
-            ->orderByDesc('cantidad')
-            ->get();
+            $tecnicos = $this->ticketsDelEquipo($equipoId)
+                ->leftJoin('users as u', 't.cerrado_por', '=', 'u.id')
+                ->whereNotNull('t.cerrado_por')
+                ->select('t.cerrado_por as id', DB::raw(self::NOMBRE_TECNICO.' as nombre'))
+                ->distinct()
+                ->orderBy('nombre')
+                ->get();
 
-        // 2. Pedidos por departamento solicitante
-        $pedidosPorDepartamento = $this->ticketsDelEquipo($equipoId, $anioSeleccionado)
-            ->leftJoin('departamento as d', 't.departamento_id', '=', 'd.id')
-            ->select(DB::raw('IFNULL(d.nombre, "Sin departamento") as departamento'), DB::raw('COUNT(t.id) as cantidad'))
-            ->groupBy('departamento')
-            ->orderByDesc('cantidad')
-            ->get();
+            // Id 0 agrupa los tickets sin departamento (o con uno que ya no existe)
+            $solicitantes = $this->ticketsDelEquipo($equipoId)
+                ->leftJoin('departamento as d', 't.departamento_id', '=', 'd.id')
+                ->select(DB::raw('IFNULL(d.id, 0) as id'), DB::raw('IFNULL(d.nombre, "Sin departamento") as nombre'))
+                ->distinct()
+                ->orderBy('nombre')
+                ->get();
 
-        // 3. Tabla completa
-        $ticketsTabla = $this->ticketsDelEquipo($equipoId)
+            $comoOpciones = fn (Collection $filas) => $filas
+                ->map(fn (object $fila) => ['id' => (int) $fila->id, 'nombre' => $fila->nombre])
+                ->values()
+                ->all();
+
+            return [
+                'anios' => $anios->map(fn ($anio) => (int) $anio)->all(),
+                'tecnicos' => $comoOpciones($tecnicos),
+                'estados' => $this->estados()
+                    ->map(fn (string $nombre, int $id) => ['id' => $id, 'nombre' => $nombre])
+                    ->sortBy('nombre')
+                    ->values()
+                    ->all(),
+                'solicitantes' => $comoOpciones($solicitantes),
+            ];
+        });
+    }
+
+    /**
+     * Página de la tabla de tickets del equipo, filtrada en la base de la ticketera.
+     *
+     * @param  array{nro?: ?string, tecnico?: ?int, estado?: ?int, solicitante?: ?int, fecha?: ?string}  $filtros
+     */
+    public function ticketsPaginados(int $equipoId, ?int $anio, array $filtros): LengthAwarePaginator
+    {
+        $solicitante = $filtros['solicitante'] ?? null;
+
+        return $this->ticketsDelEquipo($equipoId, $anio)
             ->leftJoin('estado as e', 't.estado_id', '=', 'e.id')
             ->leftJoin('prioridad as p', 't.prioridad_id', '=', 'p.id')
             ->leftJoin('tipo_problemas as tp', 't.tipo_problema_id', '=', 'tp.id')
             ->leftJoin('departamento as d', 't.departamento_id', '=', 'd.id')
             ->leftJoin('users as u', 't.cerrado_por', '=', 'u.id')
+            ->when($filtros['nro'] ?? null, fn (Builder $q, string $nro) => $q->where('t.id', 'like', "%{$nro}%"))
+            ->when($filtros['tecnico'] ?? null, fn (Builder $q, int $tecnicoId) => $q->where('t.cerrado_por', $tecnicoId))
+            ->when($filtros['estado'] ?? null, fn (Builder $q, int $estadoId) => $q->where('t.estado_id', $estadoId))
+            ->when($solicitante !== null, fn (Builder $q) => $solicitante === 0
+                ? $q->whereNull('d.id')
+                : $q->where('t.departamento_id', $solicitante))
+            ->when($filtros['fecha'] ?? null, fn (Builder $q, string $fecha) => $q->whereDate('t.created_at', $fecha))
             ->select(
                 't.id as Nro_Ticket',
                 't.asunto as Asunto',
@@ -195,42 +310,12 @@ class TicketeraService
                 DB::raw('IFNULL(tp.nombre, "Sin clasificar") as Tipo_Problema'),
                 DB::raw('IFNULL(d.nombre, "Sin departamento") as Departamento'),
                 DB::raw('IF(t.cerrado_por IS NULL, "Sin asignar", '.self::NOMBRE_TECNICO.') as Tecnico'),
-                DB::raw('DATE(t.created_at) as fecha_filtro'),
-                DB::raw('YEAR(t.created_at) as anio'),
                 DB::raw('DATE_FORMAT(t.created_at, "%d/%m/%Y") as Fecha_Creacion'),
-                // La ticketera no guarda la fecha de cierre: al cerrar se actualiza el ticket, así que updated_at la refleja
-                DB::raw('IF(e.nombre = "Cerrado", DATE_FORMAT(t.updated_at, "%d/%m/%Y"), NULL) as Fecha_Cierre')
             )
-            ->orderBy('t.id', 'desc')
-            ->get();
-
-        // 4. Listas únicas para filtros
-        $listaTecnicos = $this->ticketsDelEquipo($equipoId)
-            ->leftJoin('users as u', 't.cerrado_por', '=', 'u.id')
-            ->whereNotNull('t.cerrado_por')
-            ->select(DB::raw(self::NOMBRE_TECNICO.' as tecnico'))
-            ->distinct()
-            ->orderBy('tecnico', 'asc')
-            ->pluck('tecnico');
-
-        $listaAnios = $this->ticketsDelEquipo($equipoId)
-            ->whereNotNull('t.created_at')
-            ->select(DB::raw('YEAR(t.created_at) as anio'))
-            ->distinct()
-            ->orderBy('anio', 'desc')
-            ->pluck('anio');
-
-        // Lista única de los estados
-        $listaEstados = $ticketera->table('estado')->orderBy('nombre', 'asc')->pluck('nombre');
-
-        return [
-            'kpis' => $kpis,
-            'cerradosPorTecnico' => $cerradosPorTecnico,
-            'pedidosPorDepartamento' => $pedidosPorDepartamento,
-            'ticketsTabla' => $ticketsTabla,
-            'listaTecnicos' => $listaTecnicos,
-            'listaAnios' => $listaAnios,
-            'listaEstados' => $listaEstados,
-        ];
+            // La ticketera no guarda la fecha de cierre: al cerrar se actualiza el ticket, así que updated_at la refleja
+            ->selectRaw('IF(t.estado_id = ?, DATE_FORMAT(t.updated_at, "%d/%m/%Y"), NULL) as Fecha_Cierre', [$this->estadoCerradoId()])
+            ->orderByDesc('t.id')
+            ->paginate(self::TICKETS_POR_PAGINA)
+            ->withQueryString();
     }
 }

@@ -5,10 +5,12 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Services\TicketeraService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Testing\AssertableInertia as Assert;
 use Mockery;
 use Mockery\MockInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class AccesoPorEquipoTest extends TestCase
@@ -30,19 +32,21 @@ class AccesoPorEquipoTest extends TestCase
      * @param  int|null  $equipoEsperado  equipo con el que deben pedirse las métricas (null = nunca)
      * @param  bool  $conResumenHospital  si debe pedirse el resumen de todos los equipos (solo el director)
      */
-    private function simularTicketera(?int $equipoEsperado, bool $conResumenHospital = false): void
+    private function simularTicketera(?int $equipoEsperado, bool $conResumenHospital = false, ?int $anio = null): MockInterface
     {
-        $this->mock(TicketeraService::class, function (MockInterface $mock) use ($equipoEsperado, $conResumenHospital) {
+        return $this->mock(TicketeraService::class, function (MockInterface $mock) use ($equipoEsperado, $conResumenHospital, $anio) {
             if ($equipoEsperado === null) {
-                $mock->shouldNotReceive('metricasDashboard');
+                $mock->shouldNotReceive('metricasDashboard', 'opcionesFiltros', 'ticketsPaginados');
             } else {
-                $mock->shouldReceive('metricasDashboard')->once()->with($equipoEsperado, null)->andReturn([]);
+                $mock->shouldReceive('metricasDashboard')->once()->with($equipoEsperado, $anio)->andReturn([]);
+                $mock->shouldReceive('opcionesFiltros')->once()->with($equipoEsperado)->andReturn([]);
+                $mock->shouldReceive('ticketsPaginados')->byDefault()->andReturn(new LengthAwarePaginator([], 0, TicketeraService::TICKETS_POR_PAGINA));
             }
 
             if ($conResumenHospital) {
                 $mock->shouldReceive('resumenHospital')
                     ->once()
-                    ->with(Mockery::on(fn ($equipos) => $equipos->count() === 10), null)
+                    ->with(Mockery::on(fn ($equipos) => $equipos->count() === 10), $anio)
                     ->andReturn(['porEquipo' => [], 'tendenciaMensual' => []]);
             } else {
                 $mock->shouldNotReceive('resumenHospital');
@@ -120,6 +124,67 @@ class AccesoPorEquipoTest extends TestCase
         $response = $this->actingAs($director)->get('/?equipo='.self::BIENES_E_INSUMOS);
 
         $response->assertInertia(fn (Assert $page) => $page->where('equipoSeleccionado.id', self::BIENES_E_INSUMOS));
+    }
+
+    public function test_el_anio_y_los_filtros_de_la_tabla_se_aplican_en_el_servidor(): void
+    {
+        $ticketera = $this->simularTicketera(self::INFORMATICA, anio: 2025);
+        $ticketera->shouldReceive('ticketsPaginados')
+            ->once()
+            ->with(self::INFORMATICA, 2025, ['nro' => '71', 'tecnico' => 3, 'estado' => 4, 'solicitante' => 0, 'fecha' => '2025-03-10'])
+            ->andReturn(new LengthAwarePaginator([], 0, TicketeraService::TICKETS_POR_PAGINA));
+        $jefe = User::factory()->jefeDe([self::INFORMATICA])->create();
+
+        $response = $this->actingAs($jefe)->get('/?anio=2025&nro=71&tecnico=3&estado=4&solicitante=0&fecha=2025-03-10');
+
+        $response->assertInertia(fn (Assert $page) => $page
+            ->where('anioSeleccionado', '2025')
+            ->where('filtros.tecnico', 3)
+            ->where('filtros.solicitante', 0)
+            ->etc()
+        );
+    }
+
+    public function test_filtrar_la_tabla_no_vuelve_a_calcular_las_metricas(): void
+    {
+        $ticketera = $this->simularTicketera(self::INFORMATICA);
+        $ticketera->shouldReceive('ticketsPaginados')->twice()->andReturn(new LengthAwarePaginator([], 0, TicketeraService::TICKETS_POR_PAGINA));
+        $jefe = User::factory()->jefeDe([self::INFORMATICA])->create();
+
+        $response = $this->actingAs($jefe)->get('/');
+
+        $response->assertInertia(fn (Assert $page) => $page
+            ->reloadOnly(['tickets', 'filtros'], fn (Assert $reload) => $reload
+                ->has('tickets')
+                ->missing('metricas')
+                ->missing('opcionesFiltros')
+                ->missing('resumenHospital')
+            )
+        );
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function parametrosInvalidos(): array
+    {
+        return [
+            'año como arreglo' => ['anio[]=2025'],
+            'año que no es número' => ['anio=dosmil'],
+            'número de ticket con letras' => ['nro=71a'],
+            'fecha con otro formato' => ['fecha=10/03/2025'],
+        ];
+    }
+
+    #[DataProvider('parametrosInvalidos')]
+    public function test_un_parametro_invalido_lleva_al_dashboard_sin_filtros(string $consulta): void
+    {
+        $this->simularTicketera(null);
+        $jefe = User::factory()->jefeDe([self::INFORMATICA])->create();
+
+        $response = $this->actingAs($jefe)->get('/?'.$consulta);
+
+        $response->assertRedirect(route('dashboard'));
     }
 
     public function test_admin_no_ve_los_graficos_y_es_enviado_a_usuarios(): void

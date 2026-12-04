@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer
@@ -395,8 +395,16 @@ function SeccionResumenHospital({ resumen, tema, periodo, anioSeleccionado }) {
     );
 }
 
-export default function DashboardTics({ kpis, cerradosPorTecnico, ticketsTabla, listaTecnicos, listaAnios, listaEstados, anioSeleccionado, equipos, equipoSeleccionado, pedidosPorDepartamento, resumenHospital }) {
+const FILTROS_VACIOS = { nro: '', tecnico: '', estado: '', solicitante: '', fecha: '' };
+
+// Los filtros llegan del servidor con null cuando no se usan; los campos del formulario usan ''
+const valoresDeFiltros = (filtros) => Object.fromEntries(
+    Object.keys(FILTROS_VACIOS).map(campo => [campo, filtros?.[campo] == null ? '' : String(filtros[campo])])
+);
+
+export default function DashboardTics({ metricas, opcionesFiltros, filtros, tickets, anioSeleccionado, equipos, equipoSeleccionado, resumenHospital }) {
     const { auth } = usePage().props;
+    const { kpis, cerradosPorTecnico, pedidosPorDepartamento } = metricas;
     // La sección viaja en la URL (?vista=) para conservarla al cambiar de equipo, que recarga la página
     const [vista, setVista] = useState(() => {
         const vistaEnUrl = new URLSearchParams(window.location.search).get('vista');
@@ -416,21 +424,48 @@ export default function DashboardTics({ kpis, cerradosPorTecnico, ticketsTabla, 
         }
     }, [darkMode]);
 
-    const [filtroNro, setFiltroNro] = useState('');
-    const [filtroTecnico, setFiltroTecnico] = useState('');
-    const [filtroAnioTabla, setFiltroAnioTabla] = useState('');
-    const [filtroEstado, setFiltroEstado] = useState('');
-    const [filtroSolicitante, setFiltroSolicitante] = useState('');
-    const [filtroFecha, setFiltroFecha] = useState('');
+    // --- TABLA: los filtros y la paginación se resuelven en el servidor ---
+    const [filtrosTabla, setFiltrosTabla] = useState(() => valoresDeFiltros(filtros));
+    const [cargandoTabla, setCargandoTabla] = useState(false);
 
-    // Departamentos que aparecen como solicitantes en los tickets del equipo
-    const listaSolicitantes = useMemo(
-        () => [...new Set(ticketsTabla.map(ticket => ticket.Departamento))].sort((a, b) => a.localeCompare(b, 'es')),
-        [ticketsTabla]
+    const parametrosUrl = (cambios = {}) => Object.fromEntries(
+        Object.entries({ equipo: equipoSeleccionado.id, anio: anioSeleccionado, vista, ...filtrosTabla, ...cambios })
+            .filter(([, valor]) => valor !== '' && valor !== null && valor !== undefined)
     );
 
-    const [paginaActual, setPaginaActual] = useState(1);
-    const registrosPorPagina = 15;
+    // Recarga parcial: solo pide la página de tickets, sin recalcular gráficos ni métricas
+    const recargarTabla = (nuevosFiltros, pagina = 1) => {
+        router.get('/', parametrosUrl({ ...nuevosFiltros, vista: 'tabla', page: pagina > 1 ? pagina : undefined }), {
+            only: ['tickets', 'filtros'],
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+            onStart: () => setCargandoTabla(true),
+            onFinish: () => setCargandoTabla(false),
+        });
+    };
+
+    const cambiarFiltro = (campo, valor) => {
+        const nuevosFiltros = { ...filtrosTabla, [campo]: valor };
+        setFiltrosTabla(nuevosFiltros);
+        // El número se escribe tecla a tecla: se busca al dejar de escribir (ver efecto siguiente)
+        if (campo !== 'nro') {
+            recargarTabla(nuevosFiltros);
+        }
+    };
+
+    useEffect(() => {
+        if (filtrosTabla.nro === valoresDeFiltros(filtros).nro) return;
+        const temporizador = setTimeout(() => recargarTabla(filtrosTabla), 350);
+        return () => clearTimeout(temporizador);
+    }, [filtrosTabla.nro]);
+
+    const hayFiltrosTabla = Object.values(filtrosTabla).some(valor => valor !== '');
+
+    const limpiarFiltrosTabla = () => {
+        setFiltrosTabla(FILTROS_VACIOS);
+        recargarTabla(FILTROS_VACIOS);
+    };
 
     const [paginaGrafico, setPaginaGrafico] = useState(1);
     const tecnicosPorPaginaGrafico = 10;
@@ -441,48 +476,14 @@ export default function DashboardTics({ kpis, cerradosPorTecnico, ticketsTabla, 
     const graficoPaginado = cerradosPorTecnico.slice(indicePrimerTecnico, indiceUltimoTecnico);
     const totalPaginasGrafico = Math.ceil(cerradosPorTecnico.length / tecnicosPorPaginaGrafico);
 
-    const handleCambioAnioGraficos = (e) => {
-        const anio = e.target.value;
-        router.get('/', { anio: anio, equipo: equipoSeleccionado.id, vista }, { preserveState: true, preserveScroll: true });
+    // El año se aplica a gráficos, tabla y resumen del hospital; se vuelve a la primera página de la tabla
+    const handleCambioAnio = (e) => {
+        router.get('/', parametrosUrl({ anio: e.target.value }), { preserveState: true, preserveScroll: true });
     };
 
     // Al cambiar de equipo se reinician filtros y paginación (preserveState: false), pero se mantiene la sección
     const handleCambioEquipo = (e) => {
         router.get('/', { equipo: e.target.value, vista }, { preserveScroll: true });
-    };
-
-    const ticketsFiltrados = ticketsTabla.filter(ticket => {
-        const matchNro = filtroNro === '' || String(ticket.Nro_Ticket).includes(filtroNro);
-        const matchTecnico = filtroTecnico === '' || ticket.Tecnico === filtroTecnico;
-        const matchAnio = filtroAnioTabla === '' || String(ticket.anio) === String(filtroAnioTabla);
-        const matchEstado = filtroEstado === '' || ticket.Estado === filtroEstado;
-        const matchSolicitante = filtroSolicitante === '' || ticket.Departamento === filtroSolicitante;
-        const matchFecha = filtroFecha === '' || ticket.fecha_filtro === filtroFecha;
-        return matchNro && matchTecnico && matchAnio && matchEstado && matchSolicitante && matchFecha;
-    });
-
-    const indiceUltimoRegistro = paginaActual * registrosPorPagina;
-    const indicePrimerRegistro = indiceUltimoRegistro - registrosPorPagina;
-    const ticketsPaginados = ticketsFiltrados.slice(indicePrimerRegistro, indiceUltimoRegistro);
-    const totalPaginas = Math.ceil(ticketsFiltrados.length / registrosPorPagina);
-
-    const handleFiltroNro = (e) => { setFiltroNro(e.target.value); setPaginaActual(1); };
-    const handleFiltroTecnico = (e) => { setFiltroTecnico(e.target.value); setPaginaActual(1); };
-    const handleFiltroAnioTabla = (e) => { setFiltroAnioTabla(e.target.value); setPaginaActual(1); };
-    const handleFiltroEstado = (e) => { setFiltroEstado(e.target.value); setPaginaActual(1); };
-    const handleFiltroSolicitante = (e) => { setFiltroSolicitante(e.target.value); setPaginaActual(1); };
-    const handleFiltroFecha = (e) => { setFiltroFecha(e.target.value); setPaginaActual(1); };
-
-    const hayFiltrosTabla = filtroNro || filtroTecnico || filtroAnioTabla || filtroEstado || filtroSolicitante || filtroFecha;
-
-    const limpiarFiltrosTabla = () => {
-        setFiltroNro('');
-        setFiltroTecnico('');
-        setFiltroAnioTabla('');
-        setFiltroEstado('');
-        setFiltroSolicitante('');
-        setFiltroFecha('');
-        setPaginaActual(1);
     };
 
     // Colores de Recharts (no admite clases de Tailwind)
@@ -598,18 +599,18 @@ export default function DashboardTics({ kpis, cerradosPorTecnico, ticketsTabla, 
                                     </label>
                                 )}
 
-                                {(vista === 'dashboard' || esVistaHospital) && (
+                                {opcionesFiltros.anios.length > 0 && (
                                     <label className="flex items-center gap-2">
                                         <Icono nombre="calendario" className="w-4 h-4 text-slate-400" />
-                                        <span className="sr-only">Filtrar gráficos por año</span>
+                                        <span className="sr-only">Filtrar por año</span>
                                         <select
                                             value={anioSeleccionado}
-                                            onChange={handleCambioAnioGraficos}
+                                            onChange={handleCambioAnio}
                                             className="rounded-lg border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-1.5 pl-3 pr-9 text-sm font-medium text-slate-700 dark:text-slate-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                         >
                                             <option value="">Todos los años</option>
-                                            {listaAnios.map((anio, idx) => (
-                                                <option key={idx} value={anio}>{anio}</option>
+                                            {opcionesFiltros.anios.map(anio => (
+                                                <option key={anio} value={anio}>{anio}</option>
                                             ))}
                                         </select>
                                     </label>
@@ -748,75 +749,68 @@ export default function DashboardTics({ kpis, cerradosPorTecnico, ticketsTabla, 
 
                             {vista === 'tabla' && (
                                 <>
-                                    {/* FILTROS */}
+                                    {/* FILTROS (el año se elige arriba, junto al equipo) */}
                                     <Tarjeta>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
                                             <div>
-                                                <label className={claseEtiqueta}>Nro de ticket</label>
+                                                <label htmlFor="filtro-nro" className={claseEtiqueta}>Nro de ticket</label>
                                                 <div className="relative">
                                                     <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate-400">
                                                         <Icono nombre="buscar" className="w-4 h-4" />
                                                     </span>
                                                     <input
+                                                        id="filtro-nro"
                                                         type="text"
+                                                        inputMode="numeric"
                                                         placeholder="Ej. 7112"
-                                                        value={filtroNro}
-                                                        onChange={handleFiltroNro}
+                                                        value={filtrosTabla.nro}
+                                                        onChange={(e) => cambiarFiltro('nro', e.target.value.replace(/\D/g, '').replace(/^0+/, ''))}
                                                         className={`${claseCampo} pl-9`}
                                                     />
                                                 </div>
                                             </div>
 
                                             <div>
-                                                <label className={claseEtiqueta}>Técnico</label>
-                                                <select value={filtroTecnico} onChange={handleFiltroTecnico} className={claseCampo}>
+                                                <label htmlFor="filtro-tecnico" className={claseEtiqueta}>Técnico</label>
+                                                <select id="filtro-tecnico" value={filtrosTabla.tecnico} onChange={(e) => cambiarFiltro('tecnico', e.target.value)} className={claseCampo}>
                                                     <option value="">Todos los técnicos</option>
-                                                    {listaTecnicos.map((tec, idx) => (
-                                                        <option key={idx} value={tec}>{tec}</option>
+                                                    {opcionesFiltros.tecnicos.map(tecnico => (
+                                                        <option key={tecnico.id} value={tecnico.id}>{tecnico.nombre}</option>
                                                     ))}
                                                 </select>
                                             </div>
 
                                             <div>
-                                                <label className={claseEtiqueta}>Año</label>
-                                                <select value={filtroAnioTabla} onChange={handleFiltroAnioTabla} className={claseCampo}>
-                                                    <option value="">Todos los años</option>
-                                                    {listaAnios.map((anio, idx) => (
-                                                        <option key={idx} value={anio}>{anio}</option>
-                                                    ))}
-                                                </select>
-                                            </div>
-
-                                            <div>
-                                                <label className={claseEtiqueta}>Estado</label>
-                                                <select value={filtroEstado} onChange={handleFiltroEstado} className={claseCampo}>
+                                                <label htmlFor="filtro-estado" className={claseEtiqueta}>Estado</label>
+                                                <select id="filtro-estado" value={filtrosTabla.estado} onChange={(e) => cambiarFiltro('estado', e.target.value)} className={claseCampo}>
                                                     <option value="">Todos los estados</option>
-                                                    {listaEstados.map((est, idx) => (
-                                                        <option key={idx} value={est}>{est}</option>
+                                                    {opcionesFiltros.estados.map(estado => (
+                                                        <option key={estado.id} value={estado.id}>{estado.nombre}</option>
                                                     ))}
                                                 </select>
                                             </div>
 
                                             <div>
-                                                <label className={claseEtiqueta}>Solicitante</label>
-                                                <select value={filtroSolicitante} onChange={handleFiltroSolicitante} className={claseCampo}>
+                                                <label htmlFor="filtro-solicitante" className={claseEtiqueta}>Solicitante</label>
+                                                <select id="filtro-solicitante" value={filtrosTabla.solicitante} onChange={(e) => cambiarFiltro('solicitante', e.target.value)} className={claseCampo}>
                                                     <option value="">Todos los solicitantes</option>
-                                                    {listaSolicitantes.map(solicitante => (
-                                                        <option key={solicitante} value={solicitante}>{solicitante}</option>
+                                                    {opcionesFiltros.solicitantes.map(solicitante => (
+                                                        <option key={solicitante.id} value={solicitante.id}>{solicitante.nombre}</option>
                                                     ))}
                                                 </select>
                                             </div>
 
                                             <div>
-                                                <label className={claseEtiqueta}>Fecha de creación</label>
-                                                <input type="date" value={filtroFecha} onChange={handleFiltroFecha} className={claseCampo} />
+                                                <label htmlFor="filtro-fecha" className={claseEtiqueta}>Fecha de creación</label>
+                                                <input id="filtro-fecha" type="date" value={filtrosTabla.fecha} onChange={(e) => cambiarFiltro('fecha', e.target.value)} className={claseCampo} />
                                             </div>
                                         </div>
 
                                         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800 pt-4">
                                             <p className="text-sm text-slate-500 dark:text-slate-400">
-                                                <span className="font-semibold text-slate-900 dark:text-white">{formatearNumero(ticketsFiltrados.length)}</span> tickets encontrados
-                                                {hayFiltrosTabla && <> de {formatearNumero(ticketsTabla.length)}</>}
+                                                <span className="font-semibold text-slate-900 dark:text-white">{formatearNumero(tickets.total)}</span> tickets encontrados
+                                                {hayFiltrosTabla && <> de {formatearNumero(kpis.total)}</>}
+                                                {' · '}{periodo}
                                             </p>
                                             {hayFiltrosTabla && (
                                                 <button
@@ -831,7 +825,7 @@ export default function DashboardTics({ kpis, cerradosPorTecnico, ticketsTabla, 
                                     </Tarjeta>
 
                                     {/* TABLA */}
-                                    <section className="overflow-hidden rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
+                                    <section className={`overflow-hidden rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm transition-opacity ${cargandoTabla ? 'opacity-60' : ''}`} aria-busy={cargandoTabla}>
                                         <div className="overflow-x-auto">
                                             <table className="min-w-full text-sm">
                                                 <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">
@@ -844,8 +838,8 @@ export default function DashboardTics({ kpis, cerradosPorTecnico, ticketsTabla, 
                                                     </tr>
                                                 </thead>
                                                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                                                    {ticketsPaginados.length > 0 ? (
-                                                        ticketsPaginados.map((ticket) => {
+                                                    {tickets.data.length > 0 ? (
+                                                        tickets.data.map((ticket) => {
                                                             const estilo = getEstiloEstado(ticket.Estado);
                                                             return (
                                                                 <tr key={ticket.Nro_Ticket} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
@@ -877,7 +871,7 @@ export default function DashboardTics({ kpis, cerradosPorTecnico, ticketsTabla, 
                                                         })
                                                     ) : (
                                                         <tr>
-                                                            <td colSpan="9"className="px-6 py-16 text-center">
+                                                            <td colSpan="9" className="px-6 py-16 text-center">
                                                                 <Icono nombre="buscar" className="mx-auto w-8 h-8 text-slate-300 dark:text-slate-600" />
                                                                 <p className="mt-3 text-sm font-medium text-slate-700 dark:text-slate-300">No se encontraron tickets</p>
                                                                 <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Prueba ajustando o limpiando los filtros.</p>
@@ -888,25 +882,25 @@ export default function DashboardTics({ kpis, cerradosPorTecnico, ticketsTabla, 
                                             </table>
                                         </div>
 
-                                        {totalPaginas > 1 && (
+                                        {tickets.last_page > 1 && (
                                             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 px-5 py-3">
                                                 <p className="text-sm text-slate-500 dark:text-slate-400">
-                                                    Mostrando <span className="font-medium text-slate-900 dark:text-white">{indicePrimerRegistro + 1}–{Math.min(indiceUltimoRegistro, ticketsFiltrados.length)}</span> de {formatearNumero(ticketsFiltrados.length)}
+                                                    Mostrando <span className="font-medium text-slate-900 dark:text-white">{tickets.from}–{tickets.to}</span> de {formatearNumero(tickets.total)}
                                                 </p>
                                                 <div className="flex items-center gap-2">
                                                     <BotonPaginacion
-                                                        onClick={() => setPaginaActual(prev => Math.max(prev - 1, 1))}
-                                                        disabled={paginaActual === 1}
+                                                        onClick={() => recargarTabla(filtrosTabla, tickets.current_page - 1)}
+                                                        disabled={tickets.current_page === 1 || cargandoTabla}
                                                         etiqueta="Página anterior"
                                                     >
                                                         <Icono nombre="izquierda" className="w-4 h-4" /> Anterior
                                                     </BotonPaginacion>
                                                     <span className="px-2 text-sm tabular-nums text-slate-500 dark:text-slate-400">
-                                                        {paginaActual} / {totalPaginas}
+                                                        {tickets.current_page} / {tickets.last_page}
                                                     </span>
                                                     <BotonPaginacion
-                                                        onClick={() => setPaginaActual(prev => Math.min(prev + 1, totalPaginas))}
-                                                        disabled={paginaActual === totalPaginas}
+                                                        onClick={() => recargarTabla(filtrosTabla, tickets.current_page + 1)}
+                                                        disabled={tickets.current_page === tickets.last_page || cargandoTabla}
                                                         etiqueta="Página siguiente"
                                                     >
                                                         Siguiente <Icono nombre="derecha" className="w-4 h-4" />
