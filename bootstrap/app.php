@@ -8,6 +8,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -29,4 +30,18 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        // Token CSRF vencido (por ejemplo, varios clics en "Cerrar sesión" o una pestaña antigua):
+        // en vez de la pantalla 419, se vuelve a la página con un aviso. Al cerrar sesión, al login.
+        $exceptions->respond(function (Response $response, Throwable $exception, Request $request) {
+            if ($response->getStatusCode() !== 419) {
+                return $response;
+            }
+
+            if ($request->routeIs('logout')) {
+                return redirect()->route('login');
+            }
+
+            return back()->with('mensaje', 'La página expiró. Vuelve a intentarlo.');
+        });
     })->create();

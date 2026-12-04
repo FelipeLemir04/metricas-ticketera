@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
+import BotonCerrarSesion from '@/Components/BotonCerrarSesion';
 import {
     BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer
 } from 'recharts';
@@ -549,15 +550,10 @@ export default function DashboardTics({ metricas, opcionesFiltros, filtros, tick
                             <Icono nombre="llave" />
                             <span>Cambiar contraseña</span>
                         </Link>
-                        <Link
-                            href="/logout"
-                            method="post"
-                            as="button"
-                            className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-blue-100/80 hover:bg-white/5 hover:text-white transition-colors"
-                        >
+                        <BotonCerrarSesion className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-blue-100/80 hover:bg-white/5 hover:text-white transition-colors">
                             <Icono nombre="salir" />
                             <span>Cerrar sesión</span>
-                        </Link>
+                        </BotonCerrarSesion>
                         <div className="mt-2 flex items-center gap-3 rounded-xl bg-white/5 px-3 py-3">
                             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sky-300/20 text-xs font-bold text-sky-200">
                                 {auth.user.name.charAt(0).toUpperCase()}
@@ -631,15 +627,12 @@ export default function DashboardTics({ metricas, opcionesFiltros, filtros, tick
                                     >
                                         <Icono nombre="llave" />
                                     </Link>
-                                    <Link
-                                        href="/logout"
-                                        method="post"
-                                        as="button"
+                                    <BotonCerrarSesion
                                         className="rounded-lg p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                                         title="Cerrar sesión"
                                     >
                                         <Icono nombre="salir" />
-                                    </Link>
+                                    </BotonCerrarSesion>
                                 </div>
                             </div>
                         </div>

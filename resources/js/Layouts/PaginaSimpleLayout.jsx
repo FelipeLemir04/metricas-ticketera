@@ -1,3 +1,4 @@
+import BotonCerrarSesion from '@/Components/BotonCerrarSesion';
 import { Link, usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
@@ -83,9 +84,9 @@ export default function PaginaSimpleLayout({ children, ancho = 'max-w-3xl' }) {
                         >
                             <Icono nombre={darkMode ? 'sol' : 'luna'} />
                         </button>
-                        <Link href="/logout" method="post" as="button" className={claseEnlace} title="Cerrar sesión">
+                        <BotonCerrarSesion className={claseEnlace} title="Cerrar sesión">
                             <Icono nombre="salir" /> <span className="hidden sm:inline">Salir</span>
-                        </Link>
+                        </BotonCerrarSesion>
                     </nav>
                 </div>
             </header>
