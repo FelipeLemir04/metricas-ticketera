@@ -47,6 +47,15 @@ class AdministracionEquiposTest extends TestCase
         $this->assertSame('Ticketera 2', Equipo::find(self::TICKETERA_SIN_NOMBRE)->nombre);
     }
 
+    public function test_al_eliminar_un_equipo_deja_de_estar_asignado_a_los_jefes(): void
+    {
+        $jefe = User::factory()->jefeDe([4, 7])->create();
+
+        Equipo::find(7)->delete();
+
+        $this->assertSame([4], $jefe->equiposAsignados());
+    }
+
     public function test_jefe_no_puede_renombrar_equipos(): void
     {
         $jefe = User::factory()->jefeDe([4])->create();

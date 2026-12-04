@@ -6,6 +6,7 @@ namespace App\Models;
 use App\Enums\Rol;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
@@ -17,7 +18,7 @@ class User extends Authenticatable
     /**
      * @var list<string>
      */
-    protected $fillable = ['name', 'email', 'password', 'debe_cambiar_password', 'rol', 'equipo_ids', 'activo'];
+    protected $fillable = ['name', 'email', 'password', 'debe_cambiar_password', 'rol', 'activo'];
 
     /**
      * @var list<string>
@@ -36,7 +37,6 @@ class User extends Authenticatable
             'password' => 'hashed',
             'debe_cambiar_password' => 'boolean',
             'rol' => Rol::class,
-            'equipo_ids' => 'array',
             'activo' => 'boolean',
         ];
     }
@@ -55,12 +55,22 @@ class User extends Authenticatable
     }
 
     /**
-     * Equipos (ticketeras) que el usuario tiene asignados.
+     * Equipos (ticketeras) a cargo de un jefe, en el orden en que se le asignaron.
+     *
+     * @return BelongsToMany<Equipo, $this>
+     */
+    public function equipos(): BelongsToMany
+    {
+        return $this->belongsToMany(Equipo::class)->orderByPivot('id');
+    }
+
+    /**
+     * Ids de los equipos que el usuario tiene asignados.
      *
      * @return list<int>
      */
     public function equiposAsignados(): array
     {
-        return array_values(array_map('intval', $this->equipo_ids ?? []));
+        return $this->equipos()->pluck('equipos.id')->map(fn ($id) => (int) $id)->all();
     }
 }

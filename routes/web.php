@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\AuditoriaController;
 use App\Http\Controllers\Admin\EquipoController;
 use App\Http\Controllers\Admin\UsuarioController;
 use App\Http\Controllers\DashboardController;
@@ -18,6 +19,8 @@ Route::middleware('auth')->group(function () {
             ->name('usuarios.restablecer-password');
 
         Route::resource('equipos', EquipoController::class)->only(['index', 'update']);
+
+        Route::get('auditoria', [AuditoriaController::class, 'index'])->name('auditoria.index');
     });
 });
 

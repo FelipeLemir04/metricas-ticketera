@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\AccionAuditoria;
 use App\Http\Controllers\Controller;
 use App\Models\Equipo;
+use App\Models\RegistroAuditoria;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -32,7 +34,17 @@ class EquipoController extends Controller
             ['nombre' => 'nombre'],
         );
 
+        $nombreAnterior = $equipo->nombre;
         $equipo->update($validados);
+
+        if ($equipo->wasChanged('nombre')) {
+            RegistroAuditoria::registrar(
+                $request->user(),
+                AccionAuditoria::EquipoRenombrado,
+                "Renombró el equipo {$equipo->id}.",
+                ['nombre' => ['antes' => $nombreAnterior, 'despues' => $equipo->nombre]],
+            );
+        }
 
         return back()->with('mensaje', "Equipo {$equipo->id} renombrado a \"{$equipo->nombre}\".");
     }

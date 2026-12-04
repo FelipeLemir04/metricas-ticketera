@@ -33,7 +33,6 @@ class UserFactory extends Factory
             'debe_cambiar_password' => false,
             'remember_token' => Str::random(10),
             'rol' => Rol::Jefe,
-            'equipo_ids' => [],
             'activo' => true,
         ];
     }
@@ -55,7 +54,6 @@ class UserFactory extends Factory
     {
         return $this->state(fn (array $attributes) => [
             'rol' => Rol::Director,
-            'equipo_ids' => [],
         ]);
     }
 
@@ -68,8 +66,7 @@ class UserFactory extends Factory
     {
         return $this->state(fn (array $attributes) => [
             'rol' => Rol::Jefe,
-            'equipo_ids' => $equipoIds,
-        ]);
+        ])->afterCreating(fn (User $user) => $user->equipos()->attach($equipoIds));
     }
 
     /**

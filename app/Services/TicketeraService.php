@@ -97,6 +97,22 @@ class TicketeraService
     }
 
     /**
+     * Ids de los equipos (ticketeras) que tienen tickets en la ticketera.
+     *
+     * @return list<int>
+     */
+    public function idsDeEquiposConTickets(): array
+    {
+        return $this->conexion()->table('ticketera_ticket')
+            ->where('type', 'ticket')
+            ->distinct()
+            ->orderBy('ticketera_id')
+            ->pluck('ticketera_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /**
      * Comparativa de todos los equipos y tickets cerrados por mes, para el resumen del director general.
      *
      * Sin año seleccionado, la tendencia cubre los últimos 12 meses; con año, sus meses hasta hoy.

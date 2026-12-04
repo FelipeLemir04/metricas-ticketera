@@ -6,6 +6,7 @@ use App\Enums\Rol;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 
 class DatabaseSeeder extends Seeder
@@ -34,11 +35,13 @@ class DatabaseSeeder extends Seeder
 
             $temporaryPassword = Str::password(12, symbols: false);
 
-            User::create([
-                ...$dashboardUser,
+            $user = User::create([
+                ...Arr::except($dashboardUser, 'equipo_ids'),
                 'password' => $temporaryPassword,
                 'debe_cambiar_password' => true,
             ]);
+
+            $user->equipos()->attach($dashboardUser['equipo_ids']);
 
             $this->command?->info("{$dashboardUser['email']}  ->  contraseña temporal: {$temporaryPassword}");
         }
