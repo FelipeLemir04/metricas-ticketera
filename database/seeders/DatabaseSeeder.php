@@ -37,6 +37,7 @@ class DatabaseSeeder extends Seeder
             User::create([
                 ...$dashboardUser,
                 'password' => $temporaryPassword,
+                'debe_cambiar_password' => true,
             ]);
 
             $this->command?->info("{$dashboardUser['email']}  ->  contraseña temporal: {$temporaryPassword}");

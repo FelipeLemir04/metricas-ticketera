@@ -34,7 +34,7 @@ class UsuarioController extends Controller
     }
 
     /**
-     * Crea un usuario con una contraseña temporal que se muestra una sola vez.
+     * Crea un usuario con una contraseña temporal que se muestra una sola vez y que debe cambiar al ingresar.
      */
     public function store(GuardarUsuarioRequest $request): RedirectResponse
     {
@@ -43,6 +43,7 @@ class UsuarioController extends Controller
         $usuario = User::create([
             ...$this->datosValidados($request),
             'password' => $passwordTemporal,
+            'debe_cambiar_password' => true,
         ]);
 
         return back()->with('passwordTemporal', [
@@ -63,13 +64,13 @@ class UsuarioController extends Controller
     }
 
     /**
-     * Genera una nueva contraseña temporal para el usuario.
+     * Genera una nueva contraseña temporal para el usuario, que debe cambiar al ingresar.
      */
     public function restablecerPassword(User $usuario): RedirectResponse
     {
         $passwordTemporal = Str::password(12, symbols: false);
 
-        $usuario->update(['password' => $passwordTemporal]);
+        $usuario->update(['password' => $passwordTemporal, 'debe_cambiar_password' => true]);
 
         return back()->with('passwordTemporal', [
             'email' => $usuario->email,

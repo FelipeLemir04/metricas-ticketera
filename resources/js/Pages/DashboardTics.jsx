@@ -403,7 +403,7 @@ const valoresDeFiltros = (filtros) => Object.fromEntries(
 );
 
 export default function DashboardTics({ metricas, opcionesFiltros, filtros, tickets, anioSeleccionado, equipos, equipoSeleccionado, resumenHospital }) {
-    const { auth } = usePage().props;
+    const { auth, flash } = usePage().props;
     const { kpis, cerradosPorTecnico, pedidosPorDepartamento } = metricas;
     // La sección viaja en la URL (?vista=) para conservarla al cambiar de equipo, que recarga la página
     const [vista, setVista] = useState(() => {
@@ -663,6 +663,11 @@ export default function DashboardTics({ metricas, opcionesFiltros, filtros, tick
 
                     <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 sm:py-8">
                         <div className="mx-auto max-w-7xl space-y-6">
+                            {flash.mensaje && (
+                                <div className="flex items-center gap-2 rounded-xl bg-green-50 dark:bg-green-500/10 px-4 py-3 text-sm font-medium text-green-700 dark:text-green-400">
+                                    <Icono nombre="check" className="w-5 h-5" /> {flash.mensaje}
+                                </div>
+                            )}
 
                             {vista === 'dashboard' && (
                                 <>

@@ -17,7 +17,7 @@ class User extends Authenticatable
     /**
      * @var list<string>
      */
-    protected $fillable = ['name', 'email', 'password', 'rol', 'equipo_ids', 'activo'];
+    protected $fillable = ['name', 'email', 'password', 'debe_cambiar_password', 'rol', 'equipo_ids', 'activo'];
 
     /**
      * @var list<string>
@@ -34,6 +34,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'debe_cambiar_password' => 'boolean',
             'rol' => Rol::class,
             'equipo_ids' => 'array',
             'activo' => 'boolean',

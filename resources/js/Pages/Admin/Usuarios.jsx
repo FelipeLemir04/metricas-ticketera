@@ -51,7 +51,7 @@ function AvisoPasswordTemporal({ datos }) {
                         {datos.motivo === 'creado' ? 'Usuario creado' : 'Contraseña restablecida'}: {datos.email}
                     </p>
                     <p className="mt-1 text-sm text-amber-800 dark:text-amber-300/80">
-                        Entrega esta contraseña temporal al usuario. No se volverá a mostrar; podrá cambiarla en "Cambiar contraseña".
+                        Entrega esta contraseña temporal al usuario. No se volverá a mostrar y deberá cambiarla al ingresar.
                     </p>
                 </div>
                 <button onClick={() => setOculto(true)} className="text-amber-700 dark:text-amber-300 hover:opacity-70" aria-label="Cerrar aviso">

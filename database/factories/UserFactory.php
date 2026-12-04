@@ -30,6 +30,7 @@ class UserFactory extends Factory
             'email' => fake()->unique()->safeEmail(),
             'email_verified_at' => now(),
             'password' => static::$password ??= Hash::make('password'),
+            'debe_cambiar_password' => false,
             'remember_token' => Str::random(10),
             'rol' => Rol::Jefe,
             'equipo_ids' => [],
@@ -78,6 +79,16 @@ class UserFactory extends Factory
     {
         return $this->state(fn (array $attributes) => [
             'activo' => false,
+        ]);
+    }
+
+    /**
+     * Indicate that the user still has the temporary password given by an administrator.
+     */
+    public function conPasswordTemporal(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'debe_cambiar_password' => true,
         ]);
     }
 

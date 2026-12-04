@@ -55,7 +55,7 @@ export default function PaginaSimpleLayout({ children, ancho = 'max-w-3xl' }) {
                 <div className={`mx-auto flex ${ancho} flex-wrap items-center justify-between gap-3 px-4 sm:px-8 py-4`}>
                     <img src="/LOGOHU.png" alt="Hospital Universitario" className="h-9 w-auto object-contain filter brightness-0 invert" />
                     <nav className="flex flex-wrap items-center gap-1">
-                        {auth.esAdmin ? (
+                        {auth.debeCambiarPassword ? null : auth.esAdmin ? (
                             <>
                                 <Link href="/admin/usuarios" className={claseEnlace}>
                                     <Icono nombre="usuarios" /> Usuarios

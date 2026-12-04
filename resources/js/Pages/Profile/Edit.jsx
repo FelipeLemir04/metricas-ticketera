@@ -15,6 +15,15 @@ export default function Edit() {
                 <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{auth.user.email}</p>
             </div>
 
+            {auth.debeCambiarPassword && (
+                <div className="rounded-2xl border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-5">
+                    <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">Cambia tu contraseña temporal</p>
+                    <p className="mt-1 text-sm text-amber-800 dark:text-amber-300/80">
+                        Estás usando la contraseña que te entregó el administrador. Elige una nueva para continuar al panel.
+                    </p>
+                </div>
+            )}
+
             <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-sm">
                 <UpdatePasswordForm className="max-w-md" />
             </div>
