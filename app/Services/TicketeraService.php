@@ -65,11 +65,14 @@ class TicketeraService
     /**
      * Estados de la ticketera, por id.
      *
+     * En caché solo se guardan arreglos y escalares: `cache.serializable_classes` impide
+     * reconstruir objetos (como una Collection) al leerlos.
+     *
      * @return Collection<int, string>
      */
     private function estados(): Collection
     {
-        return $this->enCache('estados', fn () => $this->conexion()->table('estado')->orderBy('id')->pluck('nombre', 'id'));
+        return collect($this->enCache('estados', fn () => $this->conexion()->table('estado')->orderBy('id')->pluck('nombre', 'id')->all()));
     }
 
     /**
